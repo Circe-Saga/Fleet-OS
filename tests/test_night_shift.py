@@ -224,8 +224,10 @@ class RealPane(unittest.TestCase):
     def test_an_odd_letter_in_the_month_does_not_crash(self):
         self.pane()
         real = self.tmux.screen
+        self.model.replies = [{"state": "limit", "reset_time": "APR\u0130L 2 at 12:30am (UTC)"}]
         with mock.patch.object(self.tmux, "screen", lambda p: real(p).replace("resets ", "resets APR\u0130L 2 at ")):
-            self.assertNotIn("Error", self.look()[0])
+            self.assertEqual(self.look(utc(2026, 4, 1)), ["limit, waiting until " +
+                             utc(2026, 4, 2, 0, 32).astimezone().strftime("%a %H:%M")])
 
     def test_no_enter_if_the_conversation_changed_meanwhile(self):
         self.pane()
