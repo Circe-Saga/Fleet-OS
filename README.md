@@ -18,7 +18,7 @@ two edit the same file, and you spend the evening typing "continue". Fleet OS ha
 | Problem | What Fleet OS does |
 |---|---|
 | An agent stops, or loses its context | Each session starts from a fresh brief. An agent that tries to stop without a checkpoint is sent back once to write one (a Claude Code hook), so `fleet run` can pick the work up later. |
-| "Done!" (it wasn't) | Agents can only *claim* a result. `fleet verify` re-runs their test command in their worktree and records the result. The Conductor needs that before moving the task on, unless they override it. |
+| "Done!" (it wasn't) | Agents are told to *claim* a result, not to close the task. `fleet verify` re-runs their test command in their worktree and records the result. The Conductor uses that to decide whether the task moves on. |
 | Agents overwrite each other | Each worker normally gets its own worktree and branch. Give tasks a `--territory`, and moving one to in progress is refused if it overlaps another already there in the same repo. |
 | Everything waits for you | Give a reversible decision a default and an expiry, and the next `tick` after that settles it. An irreversible one always waits. |
 | No idea what it's costing | Runs record the session and cost the CLI reports. On a subscription, that cost is an estimate. |
@@ -53,12 +53,17 @@ python3 fleet.py task set-state --id 1 --state IN_PROGRESS --actor conductor
 python3 fleet.py spawn --task 1 --model sonnet --dry-run   # shows the launch flags, launches nothing
 ```
 
-When you're happy with the flags, launch it. Then run `tick` now and again to collect results, and
-`verify` once the worker has claimed one:
+When you're happy with the flags, launch it. It runs in the background, so run `tick` now and
+again to collect results:
 
 ```bash
 python3 fleet.py spawn --task 1 --model sonnet
 python3 fleet.py tick
+```
+
+Once the worker has claimed a result, check it:
+
+```bash
 python3 fleet.py verify --task 1
 ```
 
@@ -149,7 +154,8 @@ model, recent switches) and `fleet report` (spend by model per window). Switch w
 `fleet set --slug X --model opus` or mid-conversation via `fleet run --agent X --model opus
 --input …` (persists on the agent row, logged as a `model-switch` event). Run rows record
 the alias, not the resolved id, so totals can span model versions. Pass `--model` on every `spawn`: without
-it the CLI's own default runs, even if the agent has a stored alias. Escalation policy: `conductor/PLAYBOOK.md` §"Model strategy".
+it the CLI's own default runs, but the
+report still credits the agent's stored alias. Escalation policy: `conductor/PLAYBOOK.md` §"Model strategy".
 
 ## Kestral (leadership mirror)
 
