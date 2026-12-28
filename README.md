@@ -105,9 +105,11 @@ python3 tools/night_shift.py --session fleet --send    # keep watching, and type
 
 It watches Claude Code sessions you have open in a tmux session (here, one named `fleet`).
 
-- **It can only type "continue".** It does that once per pane per reset, at least two minutes after the time
-  shown on screen, and only at an empty prompt. It presses Enter only if the prompt then says exactly that.
-- **It never answers for you.** Questions, menus and permission prompts are reported and left alone.
+- **It only ever types "continue".** It does that once per pane per reset, at least two minutes after the time
+  shown on screen, and only at an empty prompt. It presses Enter only if that is all
+  it can then see in the prompt (tmux may hide trailing spaces).
+- **It isn't meant to answer for you.** Questions, menus and permission prompts it recognizes are reported and
+  left alone.
 - **It doubts itself.** Two readings must agree, and the reset time must be the latest one on the screen.
 - **It refuses a remote model** unless you pass `--allow-remote-model`. It can't check what your local
   server does, so pick one that runs the model itself. Ollama's `-cloud` models are refused too.
@@ -116,8 +118,10 @@ It watches Claude Code sessions you have open in a tmux session (here, one named
 > [!NOTE]
 > The agent picks up with whatever permissions it already had, and uses your plan's quota. Only
 > 12-hour times such as `12:30am` are recognized. Codex panes and the headless workers that `spawn`
-> starts aren't covered, and neither is a Claude Code that tmux lists under another name, such as `node`. Tested with Muse Glimmer 1.5; try `--once` with yours first. It reads a
-> screen, so it can be fooled by one that looks just right: don't point it at agents you wouldn't let continue.
+> starts aren't covered, and neither is a Claude Code that tmux lists under another name, such as
+> `node`. Tested with Muse Glimmer 1.5; try `--once` with yours first.
+> It works by reading a screen, so an unusual one can fool it, for example a question it takes for an old
+> limit notice. Don't point it at agents you wouldn't let continue.
 
 ## Came here from the trailer?
 
@@ -201,7 +205,7 @@ workers never touch it and its downtime never blocks anything (PLAYBOOK §5b).
 ## Tests
 
 ```bash
-env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 105 unit/integration tests (fake launcher, tmp DBs)
+env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 106 unit/integration tests (fake launcher, tmp DBs)
 env -u FLEET_PG_TEST python3 tests/e2e.py                       # full golden-path e2e, simulated worker (free, CI-safe)
 env -u FLEET_PG_TEST python3 tests/e2e.py --live                # same path with a REAL claude worker, permission prompts bypassed (uses your account)
 ```

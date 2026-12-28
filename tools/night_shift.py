@@ -311,7 +311,7 @@ def look(tmux, args, state, now=None):
                 status, reset = classify(args.url, args.model, screen, now)
                 if status == "limit" and reset:
                     # "12:30am" means a new day only after the agent has been seen doing something else.
-                    label = hashlib.sha256(repr(WHEN.match(last_label(screen).lower()).groups("")).encode()).hexdigest()
+                    label = hashlib.sha256(repr(WHEN.match(last_label(screen)).groups("")).lower().encode()).hexdigest()
                     if rec.get("label") != label:
                         rec.update(label=label, reset=reset.isoformat())
                 elif status == "limit":

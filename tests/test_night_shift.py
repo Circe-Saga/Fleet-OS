@@ -217,9 +217,15 @@ class RealPane(unittest.TestCase):
         self.pane()
         self.look()
         real = self.tmux.screen
-        for old, new in (("(UTC)", "(UTC) · /upgrade"), ("30am", "30 AM")):
+        for old, new in (("(UTC)", "(UTC) · /upgrade"), ("30am", "30 AM"), ("30am", "30AM")):
             with mock.patch.object(self.tmux, "screen", lambda p: real(p).replace(old, new)):
                 self.assertEqual(self.look(utc(2026, 5, 3, 0, 40)), ["limit, already tried for this reset"])
+
+    def test_an_odd_letter_in_the_month_does_not_crash(self):
+        self.pane()
+        real = self.tmux.screen
+        with mock.patch.object(self.tmux, "screen", lambda p: real(p).replace("resets ", "resets APR\u0130L 2 at ")):
+            self.assertNotIn("Error", self.look()[0])
 
     def test_no_enter_if_the_conversation_changed_meanwhile(self):
         self.pane()
