@@ -205,11 +205,11 @@ class Tmux:
             return None, "the pane is in copy mode"
         if synced == "1":
             return None, "synchronize-panes is on, so other panes would get it too"
-        # Only one layout will do: rule, one line starting with ❯, rule, then a short footer.
+        # Only one layout will do: rule, one line starting with ❯, rule, then a footer of up to three lines.
         # A draft of several lines, a menu or a permission prompt doesn't look like that.
         lines = screen.splitlines()
         rules = [i for i, ln in enumerate(lines) if ln == "─" * int(width)]
-        if len(rules) < 2 or rules[-1] - rules[-2] != 2 or len(lines) - rules[-1] > 7:
+        if len(rules) < 2 or rules[-1] - rules[-2] != 2 or len(lines) - rules[-1] > 4:
             return None, "no one-line prompt is showing"
         line = lines[rules[-1] - 1]
         if not line.startswith(EMPTY) or any(EMPTY in ln or ln.rstrip().endswith("?") for ln in lines[rules[-1]:]):
@@ -311,7 +311,7 @@ def look(tmux, args, state, now=None):
                 status, reset = classify(args.url, args.model, screen, now)
                 if status == "limit" and reset:
                     # "12:30am" means a new day only after the agent has been seen doing something else.
-                    label = hashlib.sha256(WHEN.match(last_label(screen)).group().lower().encode()).hexdigest()
+                    label = hashlib.sha256(repr(WHEN.match(last_label(screen).lower()).groups("")).encode()).hexdigest()
                     if rec.get("label") != label:
                         rec.update(label=label, reset=reset.isoformat())
                 elif status == "limit":

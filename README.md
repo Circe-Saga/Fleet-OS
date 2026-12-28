@@ -116,7 +116,8 @@ It watches Claude Code sessions you have open in a tmux session (here, one named
 > [!NOTE]
 > The agent picks up with whatever permissions it already had, and uses your plan's quota. Only
 > 12-hour times such as `12:30am` are recognized. Codex panes and the headless workers that `spawn`
-> starts aren't covered, and neither is a Claude Code that tmux lists under another name, such as `node`. Tested with Muse Glimmer 1.5; try `--once` with yours first.
+> starts aren't covered, and neither is a Claude Code that tmux lists under another name, such as `node`. Tested with Muse Glimmer 1.5; try `--once` with yours first. It reads a
+> screen, so it can be fooled by one that looks just right: don't point it at agents you wouldn't let continue.
 
 ## Came here from the trailer?
 

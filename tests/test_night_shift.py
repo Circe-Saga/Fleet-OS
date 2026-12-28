@@ -217,8 +217,9 @@ class RealPane(unittest.TestCase):
         self.pane()
         self.look()
         real = self.tmux.screen
-        with mock.patch.object(self.tmux, "screen", lambda p: real(p).replace("(UTC)", "(UTC) · /upgrade")):
-            self.assertEqual(self.look(utc(2026, 5, 3, 0, 40)), ["limit, already tried for this reset"])
+        for old, new in (("(UTC)", "(UTC) · /upgrade"), ("30am", "30 AM")):
+            with mock.patch.object(self.tmux, "screen", lambda p: real(p).replace(old, new)):
+                self.assertEqual(self.look(utc(2026, 5, 3, 0, 40)), ["limit, already tried for this reset"])
 
     def test_no_enter_if_the_conversation_changed_meanwhile(self):
         self.pane()
@@ -383,7 +384,7 @@ class RealPane(unittest.TestCase):
             "question under the prompt": WAITING.replace("@", "") + "\n  Delete the branch?",
             "no bottom rule": f"{SCREEN}\n{RULE}\n❯ \n  text",
             "short rules": WAITING.replace(RULE, "─" * 40),
-            "old prompt, new output": WAITING + "\nline" * 9,
+            "old prompt, new output": WAITING + "\nline" * 3,
             "no prompt": SCREEN,
         }.items():
             self.assertIsNone(self.tmux.prompt("fleet", screen)[0], name)
