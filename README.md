@@ -105,8 +105,8 @@ python3 tools/night_shift.py --session fleet --send    # keep watching, and type
 
 It watches Claude Code sessions you have open in a tmux session (here, one named `fleet`).
 
-- **It can only type "continue".** It does that once per pane per reset, two minutes after the time shown
-  on screen, and only at an empty prompt. It presses Enter only if the prompt then says exactly that.
+- **It can only type "continue".** It does that once per pane per reset, at least two minutes after the time
+  shown on screen, and only at an empty prompt. It presses Enter only if the prompt then says exactly that.
 - **It never answers for you.** Questions, menus and permission prompts are reported and left alone.
 - **It doubts itself.** Two readings must agree, and the reset time must be the latest one on the screen.
 - **It refuses a remote model** unless you pass `--allow-remote-model`. It can't check what your local
@@ -123,6 +123,11 @@ It watches Claude Code sessions you have open in a tmux session (here, one named
 Welcome to the severed floor. The office is real: tasks, worktrees, checkpoints, verified results and
 the decision queue are all in this repo. So is the lizard: see [Night shift](#night-shift). The goats
 are decorative.
+
+This is the real office, the page we keep open while the agents work. The workers and numbers here are
+made up, and the page isn't in this repo yet:
+
+![An office floor plan seen from above, with small workers at desks, walking the corridors, visiting goats and celebrating in a room called Waffle Party](docs/media/office-ui.jpg)
 
 The trailer is a parody. It isn't affiliated with or endorsed by any company or show it nods to.
 
@@ -195,7 +200,7 @@ workers never touch it and its downtime never blocks anything (PLAYBOOK §5b).
 ## Tests
 
 ```bash
-env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 97 unit/integration tests (fake launcher, tmp DBs)
+env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 102 unit/integration tests (fake launcher, tmp DBs)
 env -u FLEET_PG_TEST python3 tests/e2e.py                       # full golden-path e2e, simulated worker (free, CI-safe)
 env -u FLEET_PG_TEST python3 tests/e2e.py --live                # same path with a REAL claude worker, permission prompts bypassed (uses your account)
 ```
