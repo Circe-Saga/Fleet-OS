@@ -1,4 +1,6 @@
-# Model profile: Sonnet (5)
+# Model profile: Sonnet
+
+> Observed on version 5. The alias now points to a newer model, so re-check before relying on it.
 
 - Rejects `temperature` on Bedrock Converse (400, same as Opus 4.8) — never pass it.
 - Extended thinking on Bedrock had an empty-JSON response bug in structured-output paths —

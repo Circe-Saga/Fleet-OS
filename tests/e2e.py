@@ -2,7 +2,7 @@
 """End-to-end test of the Fleet-OS golden path, in an isolated sandbox.
 
     python3 tests/e2e.py          # fake mode: free, CI-safe (worker actions simulated)
-    python3 tests/e2e.py --live   # real headless Claude Code worker (~$0.30, needs the CLI)
+    python3 tests/e2e.py --live   # real headless Claude Code worker (needs the CLI)
 
 Model access: the live worker runs via Claude Code headless mode (`claude -p`) using your
 existing Claude Code auth — NO direct model API and NO Bedrock/AWS credentials are used
@@ -243,5 +243,5 @@ class E2E:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--live", action="store_true",
-                    help="spawn a REAL headless claude worker (~$0.30) instead of the fake")
+                    help="spawn a REAL headless claude worker instead of the fake")
     sys.exit(E2E(ap.parse_args().live).run())

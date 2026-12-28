@@ -1,4 +1,6 @@
-# Model profile: Opus (4.8)
+# Model profile: Opus
+
+> Observed on version 4.8. The alias now points to a newer model, so re-check before relying on it.
 
 - On long image-laden prompts, output completeness DEGRADES tail-first (observed: 46% of items
   silently dropped, last 100 indices 82% dropped; NOT truncation — stop=end_turn). Cheap

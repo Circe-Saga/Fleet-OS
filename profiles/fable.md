@@ -1,4 +1,6 @@
-# Model profile: Fable (5)
+# Model profile: Fable
+
+> Observed on version 5. The alias now points to a newer model, so re-check before relying on it.
 
 - Strongest available tier (above Opus). Use for: Conductor duty, architecture decomposition,
   gnarly cross-repo debugging, final pre-prod reviews — not for routine implementation (cost).
