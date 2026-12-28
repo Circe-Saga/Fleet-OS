@@ -1,4 +1,6 @@
-# Model profile: Haiku (4.5)
+# Model profile: Haiku
+
+> Observed on version 4.5. The alias now points to a newer model, so re-check before relying on it.
 
 - Fast/cheap tier: bulk mechanical sweeps (renames, fixture regeneration, format migrations),
   first-pass triage, high-volume classification. Not for multi-file reasoning or review duty.

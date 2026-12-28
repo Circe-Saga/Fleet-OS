@@ -1,21 +1,112 @@
-# Fleet-OS — the Agent OS substrate + worker runtime
+# Fleet OS
 
-Workspace-scoped coordination for a fleet of coding agents. Design:
-[`docs/DESIGN.md`](docs/DESIGN.md) · implementation briefs:
-[`docs/briefs/`](docs/briefs/) · Conductor procedure:
-[`conductor/PLAYBOOK.md`](conductor/PLAYBOOK.md) · adopting this for your own
-fleet: [`ADOPTING.md`](ADOPTING.md).
+**Run a team of coding agents without babysitting them.** Fleet OS gives each agent a task, its
+own git worktree and a clear definition of done. It checks the work before anything counts as
+finished, and brings you only the decisions that are yours.
 
-**Thesis:** a v1 of this fleet proved the state layer (addressed messages,
-focused-but-complete briefs, checkpoints). What was missing is the **driver** — nothing wakes
-an idle agent. v2 adds: a task graph with evidence-verified gates, headless resumable workers
-in isolated worktrees, a session/cost ledger, protocol-enforcing hooks, and a self-draining
-human queue.
+![A cheerful toy office under a sign reading "Swarm Refinement: Make no mistakes."](docs/media/office.jpg)
+
+One Python CLI and a SQLite database, with no packages to install. You need Python 3, Git and
+[Claude Code](https://claude.com/claude-code), signed in. Codex can be launched too, but that's
+experimental: checkpoint hooks and resuming only work with Claude Code.
+
+## Why
+
+Starting five agents is easy. Then one stops halfway, one says "done" without running the tests,
+two edit the same file, and you spend the evening typing "continue". Fleet OS handles that part:
+
+| Problem | What Fleet OS does |
+|---|---|
+| An agent stops, or loses its context | Each session starts from a fresh brief. An agent that tries to stop without a checkpoint is sent back once to write one, so `fleet run` can pick the work up later. |
+| "Done!" (it wasn't) | Agents can only *claim* a result. `fleet verify` re-runs their test command in their worktree, and the task moves on only if it passes. |
+| Agents overwrite each other | Each worker normally gets its own worktree and branch. Give tasks a `--territory`, and one that overlaps work in progress is refused. |
+| Everything waits for you | Give a reversible decision a default and an expiry, and the next `tick` after that settles it. An irreversible one always waits. |
+| No idea what it's costing | Runs record the session and cost the CLI reports. On a subscription, that cost is an estimate. |
+
+## Try it
+
+Check your copy first. This is free: it uses a simulated agent and a temporary SQLite database.
+
+```bash
+git clone https://github.com/Circe-Saga/Fleet-OS.git
+cd Fleet-OS
+env -u FLEET_PG_TEST python3 -m unittest discover -s tests   # about 40 seconds
+env -u FLEET_PG_TEST python3 tests/e2e.py                    # one task from start to finish
+```
+
+(`FLEET_PG_TEST` points the tests at a Postgres database and **wipes it**. Only set it to one you can
+throw away.)
+
+> [!WARNING]
+> Claude Code workers launch with permission prompts bypassed by default, so they can run any command
+> without asking. `fleet verify` also runs the worker's test command in your shell. Use a container, a
+> VM or a machine where that's OK, or pass `--permission-mode` to `spawn` and `run`.
+
+Put Fleet-OS next to a repo you want worked on. Swap in that repo's folder name for `your-repo`, and
+the number `task add` prints if it isn't 1:
+
+```bash
+python3 fleet.py task add --objective "Fix the flaky login test" --kind implement \
+    --repo your-repo --done "pytest tests/test_login.py passes 20 times in a row"
+python3 fleet.py task set-state --id 1 --state IN_PROGRESS --actor conductor
+python3 fleet.py spawn --task 1 --model sonnet --dry-run   # shows the exact command
+```
+
+When you're happy with the command, launch it. Then run `tick` now and again to collect results, and
+`verify` once the worker has claimed one:
+
+```bash
+python3 fleet.py spawn --task 1 --model sonnet
+python3 fleet.py tick
+python3 fleet.py verify --task 1
+```
+
+`tick` writes the decisions waiting for you to `WAITING_ON_YOU.md`, next to your repos. For the full
+setup, see [`ADOPTING.md`](ADOPTING.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+  You -->|tasks, decisions| C[Conductor]
+  C -->|brief + worktree| W[Workers]
+  W -->|checkpoints, evidence| DB[(fleet.db)]
+  DB -->|tick| C
+  C -->|re-runs the evidence| G{Verified?}
+  G -->|yes| Done
+  G -->|no| W
+```
+
+- **Workers propose, the Conductor decides.** The Conductor is you, or an agent session following
+  [`conductor/PLAYBOOK.md`](conductor/PLAYBOOK.md).
+- **The rules that matter are enforced.** Briefs, checkpoints, task states and leases live in hooks and
+  CLI checks. The rest are written instructions that the Conductor checks.
+- **Nothing is cached that git can answer.**
+
+The reasoning is in [`docs/DESIGN.md`](docs/DESIGN.md).
+
+## Came here from the trailer?
+
+Welcome to the severed floor. The office is real: tasks, worktrees, checkpoints, verified results and
+the decision queue are all in this repo. The night-shift lizard isn't here yet. It's a small local model
+that types "continue" when a usage limit resets, and it still runs only on our own machines. The goats
+are decorative.
+
+The trailer is a parody. It isn't affiliated with or endorsed by any company or show it nods to.
+
+## Want to make a video?
+
+Fleet OS came out of building **[Saga](https://saga.you)**. Keep recording your life and your work;
+Saga finds the stories in it and tells them in your own voice. **[Try it at saga.you →](https://saga.you)**
+
+---
+
+# Reference
 
 ## Layout
 
 ```
-fleet.py                  # the whole CLI (stdlib-only, SQLite WAL, single file like v1)
+fleet.py                  # the whole CLI (stdlib-only; needs migrations/ beside it; psycopg only for Postgres)
 fleet.db                  # THE record (gitignored) — override with FLEET_DB
 runs/                     # captured worker result JSON (gitignored)
 hooks/                    # SessionStart brief-inject · Stop checkpoint-guard · PreCompact reminder
@@ -26,39 +117,21 @@ conductor/worker-rules.md # generic worker rules (finish protocol · shared-reso
 tests/                    # unittest suite (fake launcher; scratch git repos; tmp DB)
 ```
 
-## Quickstart (founder / Conductor)
-
-```bash
-cd Fleet-OS
-python3 fleet.py task add --objective "…" --kind implement --repo acme-api \
-    --done "<falsifiable criteria>" --budget 10 --context "path/to/spec.md :: the contract"
-python3 fleet.py task set-state --id 1 --state IN_PROGRESS --actor conductor
-python3 fleet.py spawn --task 1 --model sonnet --dry-run    # inspect, then drop --dry-run
-python3 fleet.py tick                                       # harvest · expire · reconcile · queue
-python3 fleet.py status | python3 fleet.py digest --json
-cat ../WAITING_ON_YOU.md                                    # your queue (regenerated by tick)
-```
-
-Workers get their brief injected at session start (hook) and cannot end a turn without a
-checkpoint (hook). They claim evidence (`fleet task evidence`); only the Conductor grants
-IN_REVIEW/DONE, after `fleet verify` re-runs the claim. Decisions raised with
-`--reversible --default … --expires H` auto-proceed — the queue drains itself.
-
 ## Role-class agents (any team, not just SWE lanes)
 
 Any agent can carry a standing **role prompt** — `--role-prompt "path[#heading],…"` on `set`
 or `spawn` (paths relative to the workspace; `#heading` extracts one section of a shared doc,
-so one cabinet file serves nine roles unsplit). The role text rides the worker's system prompt
-on every spawn AND resume, so identity survives compaction; the task brief stays the user
+so one cabinet file serves nine roles unsplit). In Claude Code, the role text rides the worker's
+system prompt on every spawn AND resume, so identity survives compaction; the task brief stays the user
 prompt. Leadership conventions (doc-task gates, weekly memo cadence, self-filed tasks):
 `conductor/PLAYBOOK.md` §"Role-class agents". Seed your own cabinet and
 `python3 fleet.py status` lists the `leadership`-layer agents; address them all at once with
-`fleet msg --to leadership`.
+`python3 fleet.py msg --from conductor --to leadership --body "…"`.
 
 ## Agent runtime vs product inference (where a model API does and doesn't appear)
 
 The fleet runs agents **exclusively through Claude Code** (`claude -p --resume`, headless) or
-the Codex CLI — your existing CLI auth, session resume, hooks, and permission modes for free.
+the Codex CLI (experimental) — your existing CLI auth, session resume, hooks, and permission modes for free.
 **No direct model API calls, no boto3, no provider credentials anywhere in this repo or its
 tests** (grep-verifiable). The Bedrock mentions in `profiles/*.md` are knowledge FOR agents
 who write code against a *product* pipeline that happens to call a model API — that's product
@@ -71,13 +144,13 @@ fleet.py resolves real ids at launch, so a new model = one registry line + a
 `profiles/<alias>.md`. Track with `fleet models` (registry, per-agent assignment, spend by
 model, recent switches) and `fleet report` (spend by model per window). Switch with
 `fleet set --slug X --model opus` or mid-conversation via `fleet run --agent X --model opus
---input …` (persists on the agent row, logged as a `model-switch` event). Every run row
-records the model that powered it. Escalation policy: `conductor/PLAYBOOK.md` §"Model strategy".
+--input …` (persists on the agent row, logged as a `model-switch` event). Run rows record
+the requested alias, not the resolved id, so totals for an alias can span model versions. Escalation policy: `conductor/PLAYBOOK.md` §"Model strategy".
 
 ## Kestral (leadership mirror)
 
-One-way, best-effort, Conductor-driven: `fleet kestral-pending` dumps everything needing a
-push (with the probed mapping hints — 3-status limit, tags for blocked/needs-user, decisions
+One-way, best-effort, Conductor-driven: `fleet kestral-pending` dumps every workstream plus open tasks
+and decisions (with the probed mapping hints — 3-status limit, tags for blocked/needs-user, decisions
 assigned to the founder); the Conductor drives the Kestral MCP and stores returned ids via
 `fleet kestral-mark` so pushes stay idempotent. fleet.db is the record; Kestral is a view;
 workers never touch it and its downtime never blocks anything (PLAYBOOK §5b).
@@ -87,7 +160,7 @@ workers never touch it and its downtime never blocks anything (PLAYBOOK §5b).
 ```bash
 python3 -m unittest discover -s tests -v   # 71 unit/integration tests (fake launcher, tmp DBs)
 python3 tests/e2e.py                       # full golden-path e2e, simulated worker (free, CI-safe)
-python3 tests/e2e.py --live                # same path with a REAL headless claude worker (~$0.20)
+python3 tests/e2e.py --live                # same path with a REAL headless claude worker (uses your account)
 ```
 
 The e2e drives the whole loop in a throwaway sandbox: task → spawn (worktree + hooks) →
@@ -104,4 +177,4 @@ understand the same core tables.
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE).
+MIT. See [`LICENSE`](LICENSE).

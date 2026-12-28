@@ -91,10 +91,10 @@ CONDUCTOR_ACTORS = ("conductor", "founder")
 # pass through untouched — adopting a brand-new model needs no code change, just (optionally)
 # a registry entry + a profile file.
 MODELS = {
-    "haiku":  {"id": "claude-haiku-4-5-20251001", "product": "claude", "tier": "fast"},
-    "sonnet": {"id": "claude-sonnet-5",           "product": "claude", "tier": "workhorse"},
-    "opus":   {"id": "claude-opus-4-8",           "product": "claude", "tier": "strong"},
-    "fable":  {"id": "claude-fable-5",            "product": "claude", "tier": "frontier"},
+    "haiku":  {"id": "claude-haiku-5-5", "product": "claude", "tier": "fast"},
+    "sonnet": {"id": "claude-sonnet-5-6",         "product": "claude", "tier": "workhorse"},
+    "opus":   {"id": "claude-opus-5-6",           "product": "claude", "tier": "strong"},
+    "fable":  {"id": "claude-fable-5-2",          "product": "claude", "tier": "frontier"},
 }
 
 
