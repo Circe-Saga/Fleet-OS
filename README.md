@@ -30,7 +30,7 @@ Check your copy first. This is free: it uses a simulated agent and a temporary S
 ```bash
 git clone https://github.com/Circe-Saga/Fleet-OS.git
 cd Fleet-OS
-env -u FLEET_PG_TEST python3 -m unittest discover -s tests   # about 40 seconds
+env -u FLEET_PG_TEST python3 -m unittest discover -s tests   # about a minute
 env -u FLEET_PG_TEST python3 tests/e2e.py                    # one task from start to finish
 ```
 
@@ -91,11 +91,36 @@ flowchart LR
 
 The reasoning is in [`docs/DESIGN.md`](docs/DESIGN.md).
 
+## Night shift
+
+Your agents hit a usage limit at 9pm, it resets at 12:30, and someone has to type "continue". Give that
+job to a small model on your own machine:
+
+```bash
+export NIGHT_SHIFT_URL=http://127.0.0.1:8080/v1/chat/completions   # llama.cpp, LM Studio, Ollama, ...
+export NIGHT_SHIFT_MODEL=your-model-name
+python3 tools/night_shift.py --session fleet --once    # look and report; types nothing
+python3 tools/night_shift.py --session fleet --send    # keep watching, and type when a limit resets
+```
+
+It watches Claude Code sessions you have open in a tmux session (here, one named `fleet`).
+
+- **It can only type "continue".** It does that once per pane per reset, two minutes after the time shown
+  on screen, and only at an empty prompt.
+- **It never answers for you.** Questions, menus and permission prompts are reported and left alone.
+- **It doubts itself.** Two readings must agree, and the reset time must really be on the screen.
+- **Your screens stay on your machine.** It refuses a remote model unless you pass `--allow-remote-model`.
+- **To stop it:** press Ctrl-C, or run `touch runs/night-shift.pause`.
+
+> [!NOTE]
+> The agent picks up with whatever permissions it already had, and uses your plan's quota. Only
+> 12-hour times such as `12:30am` are recognized. Codex panes and the headless workers that `spawn`
+> starts aren't covered. Tested with Muse Glimmer 1.5; try `--once` with yours first.
+
 ## Came here from the trailer?
 
 Welcome to the severed floor. The office is real: tasks, worktrees, checkpoints, verified results and
-the decision queue are all in this repo. The night-shift lizard isn't here yet. It's a small local model
-that types "continue" when a usage limit resets, and it still runs only on our own machines. The goats
+the decision queue are all in this repo. So is the lizard: see [Night shift](#night-shift). The goats
 are decorative.
 
 The trailer is a parody. It isn't affiliated with or endorsed by any company or show it nods to.
@@ -120,6 +145,7 @@ templates/worker-settings.json   # hook wiring stamped into each worker worktree
 profiles/<model>.md       # model gotchas, curated from DISCOVERIES → injected into starters
 conductor/PLAYBOOK.md     # the Conductor's tick procedure
 conductor/worker-rules.md # generic worker rules (finish protocol · shared-resource gate)
+tools/night_shift.py      # types "continue" when a usage limit resets (optional, needs a local model)
 tests/                    # unittest suite (fake launcher; scratch git repos; tmp DB)
 ```
 
@@ -168,7 +194,7 @@ workers never touch it and its downtime never blocks anything (PLAYBOOK §5b).
 ## Tests
 
 ```bash
-env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 71 unit/integration tests (fake launcher, tmp DBs)
+env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 90 unit/integration tests (fake launcher, tmp DBs)
 env -u FLEET_PG_TEST python3 tests/e2e.py                       # full golden-path e2e, simulated worker (free, CI-safe)
 env -u FLEET_PG_TEST python3 tests/e2e.py --live                # same path with a REAL claude worker, permission prompts bypassed (uses your account)
 ```
