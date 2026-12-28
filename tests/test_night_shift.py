@@ -43,11 +43,15 @@ class ResetTimes(unittest.TestCase):
         self.check("9am (America/New_York)", now, utc(2026, 12, 30, 14))
         self.check("Feb 29 at 9am (UTC)", utc(2028, 2, 27), utc(2028, 2, 29, 9))
 
+    def test_a_banner_with_newer_text_under_it_is_old_news(self):
+        self.assertEqual(ns.last_label("resets 9am (UTC)\n  /upgrade for more\n\n" + "─" * 9 + "\n❯ "), "9am (UTC)")
+        self.assertEqual(ns.last_label("resets 9am (UTC)\na\nb\nc\nd\n" + "─" * 9 + "\n❯ "), "")
+
     def test_when_the_clocks_go_back_it_waits_for_the_second_one(self):
         self.check("1:30am (America/New_York)", utc(2026, 11, 1, 4), utc(2026, 11, 1, 6, 30))
 
     def test_anything_uncertain_is_not_a_time(self):
-        for label in ("", "soon", "25:00", "13pm", "9:75am (UTC)", "9am (Mars/Base)", "9am (UTC-05:00)", "9am -0500", "9am +2", "in 3 hours",
+        for label in ("", "soon", "25:00", "13pm", "9:75am (UTC)", "9am (Mars/Base)", "9am (UTC-05:00)", "9am -0500", "9am +2", "9am (UTC), tomorrow", "9am (UTC); not today", "in 3 hours",
                       "Feb 31 at 9am (UTC)", "Foo 3 at 9am", "9am tomorrow", "3 tests"):
             self.check(label, utc(2026, 5, 1), None)
 
@@ -209,6 +213,27 @@ class RealPane(unittest.TestCase):
             rec["seen"] = None
         self.assertEqual(self.look(utc(2026, 5, 4, 0, 40)), ["limit is over; typed continue"])
 
+    def test_a_reworded_banner_a_day_later_is_not_a_new_reset(self):
+        self.pane()
+        self.look()
+        real = self.tmux.screen
+        with mock.patch.object(self.tmux, "screen", lambda p: real(p).replace("(UTC)", "(UTC) · /upgrade")):
+            self.assertEqual(self.look(utc(2026, 5, 3, 0, 40)), ["limit, already tried for this reset"])
+
+    def test_no_enter_if_the_conversation_changed_meanwhile(self):
+        self.pane()
+        real, sent = self.tmux.screen, []
+        run = self.tmux.run
+
+        def spy(*args):
+            sent.extend(a for a in args[:1] if a == "send-keys")
+            return run(*args)
+
+        with mock.patch.object(self.tmux, "run", spy), \
+                mock.patch.object(self.tmux, "screen", lambda p: real(p).replace("hit your", "left your") if sent else real(p)):
+            self.assertIn("Enter not pressed", self.look()[0])
+        self.assertEqual(self.got(), "")
+
     def test_one_bad_reading_does_not_make_an_old_banner_new(self):
         self.pane()
         self.look()
@@ -355,6 +380,7 @@ class RealPane(unittest.TestCase):
             "draft with a pasted rule": WAITING.replace("@", "\n" + RULE + "\n  more"),
             "menu": f"{SCREEN}\n{RULE}\nWhat now?\n❯ 1. Stop and wait\n  2. Upgrade\n{RULE}",
             "menu under the prompt": WAITING + "\n❯ 1. Yes",
+            "question under the prompt": WAITING.replace("@", "") + "\n  Delete the branch?",
             "no bottom rule": f"{SCREEN}\n{RULE}\n❯ \n  text",
             "short rules": WAITING.replace(RULE, "─" * 40),
             "old prompt, new output": WAITING + "\nline" * 9,

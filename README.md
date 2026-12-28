@@ -200,7 +200,7 @@ workers never touch it and its downtime never blocks anything (PLAYBOOK §5b).
 ## Tests
 
 ```bash
-env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 102 unit/integration tests (fake launcher, tmp DBs)
+env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 105 unit/integration tests (fake launcher, tmp DBs)
 env -u FLEET_PG_TEST python3 tests/e2e.py                       # full golden-path e2e, simulated worker (free, CI-safe)
 env -u FLEET_PG_TEST python3 tests/e2e.py --live                # same path with a REAL claude worker, permission prompts bypassed (uses your account)
 ```
