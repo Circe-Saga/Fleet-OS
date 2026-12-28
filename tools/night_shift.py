@@ -10,10 +10,12 @@ stopped at a usage limit, waits for the reset time shown on screen, then types "
 Limits, enforced in code:
   - "continue" is the only text it can type, and only with --send.
   - It types only when two readings agree that the pane is at a limit, the reset time is on the
-    screen and has passed, Claude Code is running, and its prompt is showing and empty.
-  - It tries once per pane per reset time, even if it crashes half way.
+    screen and has passed, the screen hasn't changed since, and Claude Code's prompt is empty.
+  - It presses Enter only if the prompt then says exactly "continue".
+  - It tries once per pane per reset, even if it crashes half way.
   - It never answers a question, a menu or a permission prompt. Those are reported to you.
-  - Screens go only to a model on this machine, unless you pass --allow-remote-model.
+  - Screens go only to a server on this machine, unless you pass --allow-remote-model. That server
+    must run the model itself: one that forwards to a cloud model sends your screens there.
   - `touch runs/night-shift.pause` (or NIGHT_SHIFT_PAUSE=1) stops all typing.
 
 Python 3.9+, standard library only. Needs tmux and any server with an OpenAI-style
@@ -57,53 +59,59 @@ PROMPT = (
 # ── reset times ───────────────────────────────────────────────────────────────────────────────
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 DAYS = "mon tue wed thu fri sat sun".split()
-RESET_RE = re.compile(
-    r"(?:\b(?:(?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?P<day>\d{1,2})"
-    r"|(?P<dow>mon|tue|wed|thu|fri|sat|sun)[a-z]*),?\s+(?:at\s+)?)?"
-    r"\b(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>am|pm)\b(?:\s*\((?P<tz>[A-Za-z0-9_/+\-]+)\))?", re.I)
+WHEN = re.compile(
+    r"(?:(?:(?P<mon>[a-z]{3})[a-z]*\.?\s+(?P<day>\d{1,2})|(?P<dow>[a-z]{3})[a-z]*),?\s+(?:at\s+)?)?"
+    r"(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>am|pm)(?:\s*\((?P<tz>[A-Za-z0-9_/+\-]+)\))?(?!\s*[(\w:])", re.I)
+LABEL = re.compile(r"\bresets?:?\s+(?:(?:at|on)\s+)?(?=\d|(?:%s)[a-z]*\b)" % "|".join(MONTHS + DAYS), re.I)
 
 
-def reset_times(text, now):
-    """Every 12-hour clock time in `text`, as {UTC datetime}. Unknown zones and bad times are skipped."""
-    found = set()
-    for m in RESET_RE.finditer(text or ""):
-        hour, minute = int(m["h"]), int(m["m"] or 0)
-        if not 1 <= hour <= 12 or minute > 59:
-            continue
-        hour = hour % 12 + (12 if m["ap"].lower() == "pm" else 0)
-        zone = None  # this machine's zone
-        if m["tz"]:
-            try:
-                zone = ZoneInfo(m["tz"])
-            except Exception:
-                continue
+def last_label(screen):
+    """The last "resets ..." on the screen, without the word itself. Older banners don't count."""
+    found = list(LABEL.finditer(screen))
+    return screen[found[-1].end():].split("\n")[0][:60].strip() if found else ""
 
-        def at(day):
-            naive = datetime(day.year, day.month, day.day, hour, minute)
-            return (naive.replace(tzinfo=zone) if zone else naive).astimezone(timezone.utc)
 
-        today = now.astimezone(zone).date()
+def reset_time(label, now):
+    """When `label` ("12:30am", "Jan 2 at 9am (UTC)", "Mon 9am") is, in UTC. None if not certain."""
+    m = WHEN.match(label)
+    if not m:
+        return None
+    hour, minute = int(m["h"]), int(m["m"] or 0)
+    if not 1 <= hour <= 12 or minute > 59:
+        return None
+    hour = hour % 12 + (12 if m["ap"].lower() == "pm" else 0)
+    zone = None  # this machine's zone
+    if m["tz"]:
         try:
-            if m["mon"]:
-                month = MONTHS.index(m["mon"].lower()) + 1
-                # The year isn't shown: take the one that puts the date closest to now.
-                when = min((at(today.replace(year=today.year + y, month=month, day=int(m["day"])))
-                            for y in (-1, 0, 1)), key=lambda t: abs(t - now))
-            elif m["dow"]:
-                # A weekly reset is up to 7 days ahead; allow for reading it a day late.
-                ahead = (DAYS.index(m["dow"].lower()) - today.weekday()) % 7
-                when = at(today + timedelta(days=ahead - 7 if ahead == 6 else ahead))
-            else:
-                # Time only: closest day, but a time over 10 hours gone means tomorrow.
-                when = at(today)
-                if now - when > timedelta(hours=10):
-                    when = at(today + timedelta(days=1))
-                elif when - now > timedelta(hours=14):
-                    when = at(today - timedelta(days=1))
-        except ValueError:
-            continue
-        found.add(when)
-    return found
+            zone = ZoneInfo(m["tz"])
+        except Exception:
+            return None
+
+    def at(day):
+        naive = datetime(day.year, day.month, day.day, hour, minute)
+        both = (naive.replace(tzinfo=zone, fold=f).astimezone(timezone.utc) for f in (0, 1))
+        return max(both)  # when the clocks change a time can happen twice: never be early
+
+    today = now.astimezone(zone).date()
+    if m["mon"]:
+        if m["mon"].lower() not in MONTHS:
+            return None
+        near = []
+        for year in (today.year - 1, today.year, today.year + 1):  # the year isn't shown
+            try:
+                near.append(at(datetime(year, MONTHS.index(m["mon"].lower()) + 1, int(m["day"]))))
+            except ValueError:  # Feb 29 in most years
+                pass
+        return min(near, key=lambda t: abs(t - now)) if near else None
+    if m["dow"]:
+        if m["dow"].lower() not in DAYS:
+            return None
+        when = at(today + timedelta(days=(DAYS.index(m["dow"].lower()) - today.weekday()) % 7))
+        return when if now - when < timedelta(hours=10) else at(today + timedelta(days=7))
+    when = at(today)
+    if now - when > timedelta(hours=10):
+        return at(today + timedelta(days=1))
+    return at(today - timedelta(days=1)) if when - now > timedelta(hours=14) else when
 
 
 # ── the model ─────────────────────────────────────────────────────────────────────────────────
@@ -121,6 +129,10 @@ def is_local(url):
     return u.scheme in ("http", "https") and u.hostname in ("127.0.0.1", "::1", "localhost")
 
 
+def is_cloud(model):
+    return re.search(r"[:-]cloud$", model, re.I) is not None  # Ollama's names for models it runs remotely
+
+
 def ask(url, model, screen):
     body = {"model": model, "temperature": 0, "max_tokens": 2048,
             "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": screen}]}
@@ -134,7 +146,7 @@ def ask(url, model, screen):
 
 
 def classify(url, model, screen, now):
-    """(state, reset or None). Two readings must agree, and the time must really be on the screen."""
+    """(state, reset or None). Two readings must agree, and on the last reset time on the screen."""
     try:
         (s1, r1), (s2, r2) = ask(url, model, screen), ask(url, model, screen)
     except OSError:
@@ -145,14 +157,13 @@ def classify(url, model, screen, now):
         return "unsure", None
     if s1 != "limit":
         return s1, None
-    agreed = reset_times(r1, now) & reset_times(r2, now) & reset_times(screen, now)
-    return "limit", agreed.pop() if len(agreed) == 1 else None
+    times = {reset_time(t, now) for t in (last_label(screen), last_label("resets " + r1), last_label("resets " + r2))}
+    return "limit", times.pop() if len(times) == 1 else None
 
 
 # ── tmux ──────────────────────────────────────────────────────────────────────────────────────
-AGENTS = re.compile(r"claude|node|\d+\.\d+\.\d+")  # Claude Code can show up as its version number
-BORDER = re.compile(r"[╰└]?[─━]{2,}[╯┘]?")
-PROMPT_LINE = re.compile(r"^\s*[│|]?\s*[❯>](.*)$")
+AGENT = "claude"
+EMPTY = "❯"
 
 
 class Tmux:
@@ -160,57 +171,62 @@ class Tmux:
         self.cmd = ["tmux", "-u"] + (["-L", socket] if socket else [])
 
     def run(self, *args):
-        r = subprocess.run(self.cmd + list(args), capture_output=True, text=True, timeout=10)
+        r = subprocess.run(self.cmd + list(args), capture_output=True, timeout=10,
+                           encoding="utf-8", errors="replace")
         if r.returncode:
             raise RuntimeError((r.stderr.strip() or "tmux failed")[:160])
         return r.stdout
 
     def panes(self, session):
-        out = self.run("list-panes", "-s", "-t", "=" + session, "-F",
-                       "#{pane_id} #{pane_pid} #{window_index} #{pane_current_command}")  # no tabs: tmux may print them as _
-        rows = [ln.split(" ", 3) for ln in out.splitlines()]
-        return [{"id": r[0], "key": f"{r[0]}/{r[1]}", "name": f"window {r[2]}, {r[0]}"} for r in rows if AGENTS.fullmatch(r[3])]
+        out = self.run("list-panes", "-s", "-t", "=" + session, "-F",  # no tabs: tmux may print them as _
+                       "#{pid} #{pane_pid} #{pane_id} #{window_index} #{pane_current_command}")
+        rows = [ln.split(" ", 4) for ln in out.splitlines()]
+        return [{"id": r[2], "key": "/".join(r[:3]), "name": f"window {r[3]}, {r[2]}"} for r in rows if r[4] == AGENT]
 
     def screen(self, pane):
         return self.run("capture-pane", "-p", "-t", pane).rstrip()[-MAX_CHARS:]
 
-    def not_ready(self, pane):
-        """Why it isn't safe to type here, or "" if an agent is waiting at an empty prompt."""
-        width, mode, name = self.run("display-message", "-p", "-t", pane,
-                                     "#{pane_width} #{pane_in_mode} #{pane_current_command}").strip("\n").split(" ", 2)
-        if not AGENTS.fullmatch(name):
-            return "no agent is running in the pane"
+    def prompt(self, pane, screen):
+        """(text in the prompt, "") or (None, why it isn't safe to type here)."""
+        width, mode, synced, name = self.run(
+            "display-message", "-p", "-t", pane,
+            "#{pane_width} #{pane_in_mode} #{pane_synchronized} #{pane_current_command}").strip("\n").split(" ", 3)
+        if name != AGENT:
+            return None, "Claude Code isn't running in the pane"
         if mode != "0":
-            return "the pane is in copy mode"
-        lines = self.screen(pane).splitlines()[-8:]
-        at = [i for i, ln in enumerate(lines) if PROMPT_LINE.match(ln)]
-        if not at:
-            return "no prompt is showing"
-        # The lowest prompt is the live one. Any words between it and the box's bottom border (which
-        # spans the pane, unlike a pasted rule) are a draft. No border: can't tell, so don't type.
-        below = lines[at[-1] + 1:]
-        end = next((i for i, ln in enumerate(below)
-                    if BORDER.fullmatch(ln.strip()) and len(ln.strip()) == int(width)), None)
-        if end is None:
-            return "can't see where the prompt ends"
-        if re.sub(r"[\s│|]", "", PROMPT_LINE.match(lines[at[-1]]).group(1) + "".join(below[:end])):
-            return "there is text in the prompt"
-        return ""
+            return None, "the pane is in copy mode"
+        if synced == "1":
+            return None, "synchronize-panes is on, so other panes would get it too"
+        # Only one layout will do: rule, one line starting with ❯, rule, then a short footer.
+        # A draft of several lines, a menu or a permission prompt doesn't look like that.
+        lines = screen.splitlines()
+        rules = [i for i, ln in enumerate(lines) if ln == "─" * int(width)]
+        if len(rules) < 2 or rules[-1] - rules[-2] != 2 or len(lines) - rules[-1] > 7:
+            return None, "no one-line prompt is showing"
+        line = lines[rules[-1] - 1]
+        if not line.startswith(EMPTY) or any(EMPTY in ln for ln in lines[rules[-1]:]):
+            return None, "no one-line prompt is showing"
+        return line[len(EMPTY):].strip(), ""
 
 
-def type_continue(tmux, pane, reset, paused, before_typing):
-    """Type "continue" and press Enter, re-checking everything first. Returns what happened."""
-    if reset not in reset_times(tmux.screen(pane), reset):  # read as of the reset, however late it is now
+def type_continue(tmux, pane, judged, paused, record_try):
+    """Type "continue" and press Enter, if the pane still shows the screen the model judged."""
+    screen = tmux.screen(pane)
+    if screen != judged:
         return "skipped: the screen changed"
-    why = tmux.not_ready(pane)
-    if why:
-        return "skipped: " + why
+    text, why = tmux.prompt(pane, screen)
+    if why or text:
+        return "skipped: " + (why or "there is text in the prompt")
     if paused():
         return "paused"
-    before_typing()
+    record_try()
     tmux.run("send-keys", "-t", pane, "-l", TEXT)
+    time.sleep(0.5)
     if paused():
         return "paused after typing; Enter not pressed"
+    text, why = tmux.prompt(pane, tmux.screen(pane))
+    if text != TEXT:
+        return "typed, but Enter not pressed: " + (why or "the prompt says something else")
     tmux.run("send-keys", "-t", pane, "Enter")
     return "typed continue"
 
@@ -223,40 +239,49 @@ def save(path, state):
 
 
 def look(tmux, args, state, now=None):
-    """Check each pane once. Returns [(window, what)], and updates `state` (pane → what we know)."""
+    """Check each pane once. Returns [(pane, what)], and updates `state` (pane → what we know)."""
     now = now or datetime.now(timezone.utc)
 
     def paused():
         return os.environ.get("NIGHT_SHIFT_PAUSE") == "1" or (args.runs / "night-shift.pause").exists()
 
-    path, report, panes = args.runs / "night-shift.json", [], tmux.panes(args.session)
-    for gone in set(state) - {p["key"] for p in panes}:
-        del state[gone]
-    for p in panes:
-        rec = state.setdefault(p["key"], {})
+    path, report = args.runs / "night-shift.json", []
+    for key in [k for k, rec in state.items() if now - datetime.fromisoformat(rec["at"]) > timedelta(days=30)]:
+        del state[key]
+    for p in tmux.panes(args.session):
+        rec = state.setdefault(p["key"], {"tried": []})
+        rec["at"] = now.isoformat()
         try:
             screen = tmux.screen(p["id"])
             seen = hashlib.sha256(screen.encode()).hexdigest()
             if rec.get("seen") != seen:
                 status, reset = classify(args.url, args.model, screen, now)
-                rec.update(seen=None if status == "model_unavailable" else seen, status=status,
-                           reset=reset.isoformat() if reset else None)
+                rec.update(seen=None if status == "model_unavailable" else seen, status=status)
+                if status == "limit":
+                    # "12:30am" means a new day only after the agent has been seen doing something else.
+                    label = hashlib.sha256(last_label(screen).encode()).hexdigest()
+                    if not reset:
+                        rec.update(label=None, reset=None)
+                    elif rec.get("label") != label:
+                        rec.update(label=label, reset=reset.isoformat())
+                elif status not in ("unsure", "model_unavailable"):
+                    rec.update(label=None, reset=None)
             what = rec["status"]
             if what == "limit":
                 reset = datetime.fromisoformat(rec["reset"]) if rec["reset"] else None
                 if not reset:
                     what = "limit, but no reset time I can read"
-                elif rec.get("tried") == rec["reset"]:
+                elif rec["reset"] in rec["tried"]:
                     what = "limit, already tried for this reset"
                 elif now < reset + GRACE:
                     what = f"limit, waiting until {(reset + GRACE).astimezone():%a %H:%M}"
                 elif not args.send:
                     what = "limit is over; would type continue (run with --send)"
                 else:
-                    def before_typing():
-                        rec["tried"] = rec["reset"]
+                    def record_try():
+                        rec["tried"] = rec["tried"][-20:] + [rec["reset"]]
                         save(path, state)
-                    what = "limit is over; " + type_continue(tmux, p["id"], reset, paused, before_typing)
+                    what = "limit is over; " + type_continue(tmux, p["id"], screen, paused, record_try)
         except (RuntimeError, subprocess.SubprocessError) as exc:
             what = f"tmux problem: {exc}"
         report.append((p["name"], what))
@@ -276,8 +301,8 @@ def main(argv=None):
     ap.add_argument("--tmux-socket", help="tmux -L name, if you use one")
     ap.add_argument("--runs", type=Path, default=Path(os.environ.get("FLEET_RUNS_DIR", FLEET_HOME / "runs")), help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
-    if not is_local(args.url) and not args.allow_remote_model:
-        ap.error("the model isn't on this machine, and it would see your screens. Pass --allow-remote-model if that's OK.")
+    if not (is_local(args.url) and not is_cloud(args.model)) and not args.allow_remote_model:
+        ap.error("that model doesn't run on this machine, and it would see your screens. Pass --allow-remote-model if that's OK.")
     args.runs.mkdir(parents=True, exist_ok=True)
     lock = open(args.runs / "night-shift.lock", "w")
     try:
@@ -287,8 +312,16 @@ def main(argv=None):
         return 1
     try:
         state = json.loads((args.runs / "night-shift.json").read_text())
+        for rec in state.values():
+            datetime.fromisoformat(rec["at"]), rec["tried"].copy()
     except FileNotFoundError:
         state = {}
+    except (ValueError, KeyError, AttributeError, TypeError):
+        print(f"can't read {args.runs / 'night-shift.json'}, so I don't know what was already tried. "
+              "Check it, then delete it to start fresh.", file=sys.stderr)
+        return 1
+    if args.send:
+        print(f"to pause typing: touch {args.runs / 'night-shift.pause'}")
     last = None
     while True:
         try:

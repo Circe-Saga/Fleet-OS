@@ -106,16 +106,17 @@ python3 tools/night_shift.py --session fleet --send    # keep watching, and type
 It watches Claude Code sessions you have open in a tmux session (here, one named `fleet`).
 
 - **It can only type "continue".** It does that once per pane per reset, two minutes after the time shown
-  on screen, and only at an empty prompt.
+  on screen, and only at an empty prompt. It presses Enter only if the prompt then says exactly that.
 - **It never answers for you.** Questions, menus and permission prompts are reported and left alone.
-- **It doubts itself.** Two readings must agree, and the reset time must really be on the screen.
-- **Your screens stay on your machine.** It refuses a remote model unless you pass `--allow-remote-model`.
-- **To stop it:** press Ctrl-C, or run `touch runs/night-shift.pause`.
+- **It doubts itself.** Two readings must agree, and the reset time must be the latest one on the screen.
+- **It refuses a remote model** unless you pass `--allow-remote-model`. It can't check what your local
+  server does, so pick one that runs the model itself. Ollama's `-cloud` models are refused too.
+- **To stop it:** press Ctrl-C, or create the pause file whose path it prints when it starts.
 
 > [!NOTE]
 > The agent picks up with whatever permissions it already had, and uses your plan's quota. Only
 > 12-hour times such as `12:30am` are recognized. Codex panes and the headless workers that `spawn`
-> starts aren't covered. Tested with Muse Glimmer 1.5; try `--once` with yours first.
+> starts aren't covered, and neither is a Claude Code that tmux lists under another name, such as `node`. Tested with Muse Glimmer 1.5; try `--once` with yours first.
 
 ## Came here from the trailer?
 
@@ -194,7 +195,7 @@ workers never touch it and its downtime never blocks anything (PLAYBOOK §5b).
 ## Tests
 
 ```bash
-env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 90 unit/integration tests (fake launcher, tmp DBs)
+env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 97 unit/integration tests (fake launcher, tmp DBs)
 env -u FLEET_PG_TEST python3 tests/e2e.py                       # full golden-path e2e, simulated worker (free, CI-safe)
 env -u FLEET_PG_TEST python3 tests/e2e.py --live                # same path with a REAL claude worker, permission prompts bypassed (uses your account)
 ```

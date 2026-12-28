@@ -2,7 +2,6 @@
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -26,26 +25,35 @@ def utc(*a):
 
 
 class ResetTimes(unittest.TestCase):
-    def one(self, text, now):
-        got = ns.reset_times(text, now)
-        self.assertEqual(len(got), 1, got)
-        return got.pop()
+    def check(self, label, now, want):
+        self.assertEqual(ns.reset_time(label, now), want, label)
 
     def test_time_only_means_the_nearest_one(self):
-        self.assertEqual(self.one("resets 12:30am (UTC)", utc(2026, 5, 1, 21)), utc(2026, 5, 2, 0, 30))
-        self.assertEqual(self.one("resets 12:30am (UTC)", utc(2026, 5, 2, 3)), utc(2026, 5, 2, 0, 30))
-        self.assertEqual(self.one("resets 11pm (UTC)", utc(2026, 5, 2, 0, 5)), utc(2026, 5, 1, 23))
+        self.check("12:30am (UTC)", utc(2026, 5, 1, 21), utc(2026, 5, 2, 0, 30))
+        self.check("12:30am (UTC)", utc(2026, 5, 2, 3), utc(2026, 5, 2, 0, 30))
+        self.check("11pm (UTC)", utc(2026, 5, 2, 0, 5), utc(2026, 5, 1, 23))
 
     def test_dates_weekdays_and_zones(self):
         now = utc(2026, 12, 30, 12)  # a Wednesday
-        self.assertEqual(self.one("resets Jan 2 at 9am (UTC)", now), utc(2027, 1, 2, 9))
-        self.assertEqual(self.one("resets Mon 9am (UTC)", now), utc(2027, 1, 4, 9))
-        self.assertEqual(self.one("resets Tue 9am (UTC)", now), utc(2026, 12, 29, 9))
-        self.assertEqual(self.one("resets 9am (America/New_York)", now), utc(2026, 12, 30, 14))
+        self.check("Jan 2 at 9am (UTC)", now, utc(2027, 1, 2, 9))
+        self.check("Jan 2, 9am (UTC)", now, utc(2027, 1, 2, 9))
+        self.check("Mon 9am (UTC)", now, utc(2027, 1, 4, 9))
+        self.check("Tue 9am (UTC)", now, utc(2027, 1, 5, 9))  # never yesterday
+        self.check("Wed 9am (UTC)", now, utc(2026, 12, 30, 9))
+        self.check("9am (America/New_York)", now, utc(2026, 12, 30, 14))
+        self.check("Feb 29 at 9am (UTC)", utc(2028, 2, 27), utc(2028, 2, 29, 9))
 
-    def test_what_it_cannot_read_is_not_a_time(self):
-        for text in ("", "resets soon", "resets 25:00", "13pm", "9:75am (UTC)", "9am (Mars/Base)", "Feb 31 at 9am (UTC)"):
-            self.assertEqual(ns.reset_times(text, utc(2026, 5, 1)), set(), text)
+    def test_when_the_clocks_go_back_it_waits_for_the_second_one(self):
+        self.check("1:30am (America/New_York)", utc(2026, 11, 1, 4), utc(2026, 11, 1, 6, 30))
+
+    def test_anything_uncertain_is_not_a_time(self):
+        for label in ("", "soon", "25:00", "13pm", "9:75am (UTC)", "9am (Mars/Base)", "9am (UTC-05:00)",
+                      "Feb 31 at 9am (UTC)", "Foo 3 at 9am", "9am tomorrow", "3 tests"):
+            self.check(label, utc(2026, 5, 1), None)
+
+    def test_only_the_last_banner_counts(self):
+        self.assertEqual(ns.last_label("resets 9pm (UTC)\nresets 12:30am (UTC)\nstarts 3pm"), "12:30am (UTC)")
+        self.assertEqual(ns.last_label("I will reset the cache at 9pm"), "")
 
 
 class Model:
@@ -98,6 +106,9 @@ class Classify(unittest.TestCase):
     def test_an_invented_reset_time_is_dropped(self):
         self.assertEqual(self.ask({"state": "limit", "reset_time": "9pm (UTC)"}), ("limit", None))
 
+    def test_a_time_from_an_older_banner_is_dropped(self):
+        self.assertEqual(self.ask(LIMIT, screen=SCREEN + "\nresets 5am (UTC)"), ("limit", None))
+
     def test_no_server(self):
         self.assertEqual(ns.classify("http://127.0.0.1:1/x", "m", SCREEN, utc(2026, 5, 1))[0], "model_unavailable")
 
@@ -109,85 +120,134 @@ class RemoteModel(unittest.TestCase):
             with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
                 ns.main(["--once", "--url", url])
         self.assertTrue(ns.is_local("http://127.0.0.1:8080/v1"))
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            ns.main(["--once", "--model", "big-model:120b-cloud"])
 
 
-BOX = "─" * 80
-WAITING = f"{SCREEN}\n{BOX}\n❯ \n{BOX}\n  ? for shortcuts"
+RULE = "─" * 80
+WAITING = f"{SCREEN}\n{RULE}\n❯ @\n{RULE}\n  ? for shortcuts"  # @ is where typed text appears
+
+FAKE_AGENT = """
+import os, sys, tty
+d = sys.argv[1]; screen = open(d + "/screen", encoding="utf-8").read(); text = ""
+tty.setraw(0)
+def draw():
+    os.write(1, ("\\033[H\\033[2J" + screen.replace("@", text)).replace("\\n", "\\r\\n").encode())
+draw(); open(d + "/shown", "w").close()
+while True:
+    c = os.read(0, 1).decode()
+    if c == "\\r":
+        open(d + "/sent", "a").write(text + "\\n"); text = ""
+    else:
+        open(d + "/keys", "a").write(c); text += c
+    draw()
+"""
 
 
 @unittest.skipUnless(shutil.which("tmux"), "needs tmux")
 class RealPane(unittest.TestCase):
-    """`cat` stands in for Claude Code, so whatever is typed lands in a file."""
+    """A real tmux pane, running a stand-in that draws a prompt box and records what is submitted."""
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
+        (self.dir / "agent.py").write_text(FAKE_AGENT)
         self.sock = f"ns-test-{os.getpid()}-{id(self)}"
         self.tmux = ns.Tmux(self.sock)
         self.addCleanup(subprocess.run, ["tmux", "-L", self.sock, "kill-server"], capture_output=True)
-        agent = mock.patch.object(ns, "AGENTS", re.compile("cat"))
-        agent.start()
-        self.addCleanup(agent.stop)
         self.model = Model(LIMIT)
         self.addCleanup(self.model.close)
         self.args = argparse.Namespace(session="fleet", send=True, runs=self.dir, url=self.model.url, model="m")
         self.state = {}
 
-    def pane(self, screen):
-        (self.dir / "screen").write_text(screen)
-        script = f"stty -echo; cat {self.dir}/screen; touch {self.dir}/shown; exec cat > {self.dir}/typed"
-        self.tmux.run("-f", "/dev/null", "new-session", "-d", "-s", "fleet", "-x", "80", "-y", "24", "sh", "-c", script)
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            if "cat" in self.tmux.run("list-panes", "-t", "fleet", "-F", "#{pane_current_command}") \
-                    and (self.dir / "shown").exists() and screen.splitlines()[-1].strip() in self.tmux.screen("fleet"):
-                return
+    def pane(self, screen=WAITING, session="fleet"):
+        (self.dir / "screen").write_text(screen, encoding="utf-8")
+        (self.dir / "shown").unlink(missing_ok=True)
+        self.tmux.run("-f", "/dev/null", "new-session", "-d", "-s", session, "-x", "80", "-y", "24",
+                      sys.executable, str(self.dir / "agent.py"), str(self.dir))
+        deadline = time.time() + 8
+        while not ((self.dir / "shown").exists() and "limit" in self.tmux.screen(session)):
+            self.assertLess(time.time(), deadline, "pane never came up")
             time.sleep(0.05)
-        self.fail("pane never came up")
+        name = self.tmux.run("display-message", "-p", "-t", session, "#{pane_current_command}").strip()
+        patch = mock.patch.object(ns, "AGENT", name)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def look(self, now=utc(2026, 5, 2, 0, 33)):
         return [what for _, what in ns.look(self.tmux, self.args, self.state, now)]
 
-    def typed(self, wait=0.3):
-        time.sleep(wait)
-        return (self.dir / "typed").read_text()
+    def got(self, name="sent"):
+        time.sleep(0.2)
+        f = self.dir / name
+        return f.read_text() if f.exists() else ""
 
     def test_waits_then_types_continue_exactly_once(self):
-        self.pane(WAITING)
+        self.pane()
         self.assertIn("waiting until", self.look(utc(2026, 5, 1, 21))[0])
         self.assertIn("waiting until", self.look(utc(2026, 5, 2, 0, 31))[0])
-        self.assertEqual(self.typed(), "")
+        self.assertEqual(self.got("keys"), "")
         self.assertEqual(self.look(), ["limit is over; typed continue"])
-        self.assertEqual(self.typed(), "continue\n")
-        self.assertEqual(self.look(), ["limit, already tried for this reset"])
+        self.assertEqual(self.got(), "continue\n")
         self.state = json.loads((self.dir / "night-shift.json").read_text())  # a restart remembers
+        self.assertEqual(self.look(), ["limit, already tried for this reset"])
+        self.assertEqual(self.got(), "continue\n")
+
+    def test_the_same_banner_a_day_later_is_not_a_new_reset(self):
+        self.pane()
         self.look()
-        self.assertEqual(self.typed(), "continue\n")
+        for rec in self.state.values():
+            rec["seen"] = None  # as if the footer had redrawn
+        self.assertEqual(self.look(utc(2026, 5, 3, 0, 40)), ["limit, already tried for this reset"])
+        self.model.replies = [{"state": "working"}]
+        for rec in self.state.values():
+            rec["seen"] = None
+        self.look(utc(2026, 5, 3, 1))
+        self.model.replies = [LIMIT]
+        for rec in self.state.values():
+            rec["seen"] = None
+        self.assertEqual(self.look(utc(2026, 5, 4, 0, 40)), ["limit is over; typed continue"])
+
+    def test_looking_at_another_session_forgets_nothing(self):
+        self.pane()
+        self.look()
+        self.pane(session="other")
+        self.args.session, self.args.send = "other", False
+        self.look()
+        self.args.session, self.args.send = "fleet", True
+        self.assertEqual(self.look(), ["limit, already tried for this reset"])
 
     def test_still_types_when_the_machine_slept_past_the_reset(self):
-        self.pane(WAITING)
+        self.pane()
         self.look(utc(2026, 5, 1, 21))
         self.assertEqual(self.look(utc(2026, 5, 2, 15)), ["limit is over; typed continue"])
 
     def test_report_only_and_pause_type_nothing(self):
-        self.pane(WAITING)
+        self.pane()
         self.args.send = False
         self.assertIn("would type continue", self.look()[0])
         self.args.send = True
         (self.dir / "night-shift.pause").touch()
         self.assertEqual(self.look(), ["limit is over; paused"])
-        self.assertEqual(self.typed(), "")
+        self.assertEqual(self.got("keys"), "")
         (self.dir / "night-shift.pause").unlink()  # pausing doesn't use up the one try
         self.assertEqual(self.look(), ["limit is over; typed continue"])
 
     def test_a_pause_while_typing_stops_the_enter_key(self):
-        self.pane(WAITING)
+        self.pane()
         paused = iter([False, True])
-        what = ns.type_continue(self.tmux, "fleet", utc(2026, 5, 2, 0, 30), lambda: next(paused), lambda: None)
+        what = ns.type_continue(self.tmux, "fleet", self.tmux.screen("fleet"), lambda: next(paused), lambda: None)
         self.assertIn("Enter not pressed", what)
-        self.assertEqual(self.typed(), "")  # the terminal hands over a line only on Enter
+        self.assertEqual((self.got("keys"), self.got()), ("continue", ""))
+
+    def test_no_enter_if_someone_else_types_at_the_same_moment(self):
+        self.pane()
+        what = ns.type_continue(self.tmux, "fleet", self.tmux.screen("fleet"), lambda: False,
+                                lambda: self.tmux.run("send-keys", "-t", "fleet", "-l", "do not "))
+        self.assertIn("Enter not pressed", what)
+        self.assertEqual(self.got(), "")
 
     def test_a_crash_while_typing_uses_up_the_one_try(self):
-        self.pane(WAITING)
+        self.pane()
         real = self.tmux.run
 
         def crash(*args):
@@ -200,45 +260,69 @@ class RealPane(unittest.TestCase):
         self.state = json.loads((self.dir / "night-shift.json").read_text())
         self.assertEqual(self.look(), ["limit, already tried for this reset"])
 
-    def test_leaves_a_pane_in_copy_mode_alone(self):
-        self.pane(WAITING)
+    def test_leaves_copy_mode_synced_panes_and_other_programs_alone(self):
+        self.pane()
+        screen = self.tmux.screen("fleet")
         self.tmux.run("copy-mode", "-t", "fleet")
-        self.assertIn("copy mode", self.look()[0])
-
-    def test_never_types_over_a_draft_a_menu_or_a_shell(self):
-        for screen in (WAITING.replace("❯ ", "❯ delete the old branch"),
-                       WAITING.replace("❯ \n", "❯ \n  second line of a draft\n"),
-                       f"{SCREEN}\n{BOX}\nWhat do you want to do?\n❯ 1. Stop and wait\n  2. Upgrade\n{BOX}",
-                       WAITING.replace("❯ \n", "❯ \n" + "─" * 40 + "\nafter a pasted rule\n"),
-                       f"{SCREEN}\n❯ \n  no border",
-                       f"{SCREEN}\nno prompt here"):
-            with self.subTest(screen=screen):
-                self.pane(screen)
-                self.assertIn("skipped", self.look()[0])
-                self.assertEqual(self.typed(0.1), "")
-                self.tmux.run("kill-server")
-                (self.dir / "shown").unlink()
-
-    def test_a_pane_without_an_agent_is_ignored(self):
-        self.pane(WAITING)
-        with mock.patch.object(ns, "AGENTS", re.compile("claude")):
+        self.assertIn("copy mode", self.tmux.prompt("fleet", screen)[1])
+        self.tmux.run("send-keys", "-t", "fleet", "-X", "cancel")
+        self.tmux.run("set-window-option", "-t", "fleet", "synchronize-panes", "on")
+        self.assertIn("synchronize-panes", self.look()[0])
+        self.tmux.run("set-window-option", "-t", "fleet", "synchronize-panes", "off")
+        with mock.patch.object(ns, "AGENT", "claude"):
             self.assertEqual(self.look(), [])
-            self.assertIn("no agent", self.tmux.not_ready("fleet"))
+            self.assertIn("isn't running", self.tmux.prompt("fleet", screen)[1])
+        self.assertEqual(self.got("keys"), "")
+
+    def test_only_an_exactly_empty_prompt_will_do(self):
+        self.pane()
+        self.assertEqual(self.tmux.prompt("fleet", WAITING.replace("@", "")), ("", ""))
+        self.assertEqual(self.tmux.prompt("fleet", WAITING.replace("@", "|"))[0], "|")
+        for name, screen in {
+            "two-line draft": WAITING.replace("@", "\n  more"),
+            "draft ending in a quote": WAITING.replace("@", "text\n  >"),
+            "draft with a prompt in it": WAITING.replace("@", "text\n  ❯"),
+            "draft whose last line looks empty": WAITING.replace("@", "text\n❯ "),
+            "draft with a pasted rule": WAITING.replace("@", "\n" + RULE + "\n  more"),
+            "menu": f"{SCREEN}\n{RULE}\nWhat now?\n❯ 1. Stop and wait\n  2. Upgrade\n{RULE}",
+            "menu under the prompt": WAITING + "\n❯ 1. Yes",
+            "no bottom rule": f"{SCREEN}\n{RULE}\n❯ \n  text",
+            "short rules": WAITING.replace(RULE, "─" * 40),
+            "old prompt, new output": WAITING + "\nline" * 9,
+            "no prompt": SCREEN,
+        }.items():
+            self.assertIsNone(self.tmux.prompt("fleet", screen)[0], name)
+
+    def test_a_draft_is_left_alone(self):
+        self.pane()
+        self.tmux.run("send-keys", "-t", "fleet", "-l", "delete the old branch")
+        time.sleep(0.2)
+        self.assertIn("text in the prompt", self.look()[0])
+        self.assertEqual(self.got("keys"), "delete the old branch")
+
+    def test_a_screen_that_changed_since_the_reading_is_left_alone(self):
+        self.pane()
+        self.assertEqual(ns.type_continue(self.tmux, "fleet", "older screen", lambda: False, self.fail),
+                         "skipped: the screen changed")
 
     def test_other_states_are_only_reported(self):
         self.model.replies = [{"state": "needs_approval", "reset_time": "12:30am (UTC)"}]
-        self.pane(WAITING)
+        self.pane()
         self.assertEqual(self.look(), ["needs_approval"])
-        self.assertEqual(self.typed(), "")
-
-    def test_a_screen_that_changed_since_the_reading_is_left_alone(self):
-        self.pane(WAITING)
-        later = utc(2026, 5, 2, 2, 30)
-        self.assertEqual(ns.type_continue(self.tmux, "fleet", later, lambda: False, self.fail), "skipped: the screen changed")
+        self.assertEqual(self.got("keys"), "")
 
     def test_the_saved_state_and_report_hold_no_screen_text(self):
         self.pane("password hunter2\n" + WAITING)
         self.assertNotIn("hunter2", str(self.look()) + (self.dir / "night-shift.json").read_text())
+
+    def test_unreadable_history_means_no_typing(self):
+        self.pane()
+        for bad in ('{"trunc', "[]", '{"a": {}}'):
+            (self.dir / "night-shift.json").write_text(bad)
+            with mock.patch("sys.stderr"):
+                code = ns.main(["--once", "--send", "--runs", str(self.dir), "--tmux-socket", self.sock, "--url", self.model.url])
+            self.assertEqual(code, 1, bad)
+        self.assertEqual(self.got("keys"), "")
 
 
 if __name__ == "__main__":
