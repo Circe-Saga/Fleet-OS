@@ -6,9 +6,9 @@ finished, and brings you only the decisions that are yours.
 
 ![A cheerful toy office under a sign reading "Swarm Refinement: Make no mistakes."](docs/media/office.jpg)
 
-One Python CLI and a SQLite database, with no packages to install. You need Python 3, Git and
-[Claude Code](https://claude.com/claude-code), signed in. Codex can be launched too, but that's
-experimental: checkpoint hooks and resuming only work with Claude Code.
+One Python CLI and a SQLite database, with no packages to install. You need Python 3, Git 2.28 or
+later and, to run real agents, [Claude Code](https://claude.com/claude-code), signed in. Codex can be
+launched too, but that's experimental: hooks, resuming and cost tracking only work with Claude Code.
 
 ## Why
 
@@ -17,9 +17,9 @@ two edit the same file, and you spend the evening typing "continue". Fleet OS ha
 
 | Problem | What Fleet OS does |
 |---|---|
-| An agent stops, or loses its context | Each session starts from a fresh brief. An agent that tries to stop without a checkpoint is sent back once to write one, so `fleet run` can pick the work up later. |
-| "Done!" (it wasn't) | Agents can only *claim* a result. `fleet verify` re-runs their test command in their worktree, and the task moves on only if it passes. |
-| Agents overwrite each other | Each worker normally gets its own worktree and branch. Give tasks a `--territory`, and one that overlaps work in progress is refused. |
+| An agent stops, or loses its context | Each session starts from a fresh brief. An agent that tries to stop without a checkpoint is sent back once to write one (a Claude Code hook), so `fleet run` can pick the work up later. |
+| "Done!" (it wasn't) | Agents can only *claim* a result. `fleet verify` re-runs their test command in their worktree and records the result. The Conductor needs that before moving the task on, unless they override it. |
+| Agents overwrite each other | Each worker normally gets its own worktree and branch. Give tasks a `--territory`, and moving one to in progress is refused if it overlaps another already there in the same repo. |
 | Everything waits for you | Give a reversible decision a default and an expiry, and the next `tick` after that settles it. An irreversible one always waits. |
 | No idea what it's costing | Runs record the session and cost the CLI reports. On a subscription, that cost is an estimate. |
 
@@ -39,8 +39,9 @@ throw away.)
 
 > [!WARNING]
 > Claude Code workers launch with permission prompts bypassed by default, so they can run any command
-> without asking. `fleet verify` also runs the worker's test command in your shell. Use a container, a
-> VM or a machine where that's OK, or pass `--permission-mode` to `spawn` and `run`.
+> without asking. You can tighten that with `--permission-mode` on `spawn` and `run`. Separately,
+> `fleet verify` runs the worker's test command in your shell, whatever the mode. Use a container, a VM
+> or a machine where that's OK.
 
 Put Fleet-OS next to a repo you want worked on. Swap in that repo's folder name for `your-repo`, and
 the number `task add` prints if it isn't 1:
@@ -49,10 +50,10 @@ the number `task add` prints if it isn't 1:
 python3 fleet.py task add --objective "Fix the flaky login test" --kind implement \
     --repo your-repo --done "pytest tests/test_login.py passes 20 times in a row"
 python3 fleet.py task set-state --id 1 --state IN_PROGRESS --actor conductor
-python3 fleet.py spawn --task 1 --model sonnet --dry-run   # shows the exact command
+python3 fleet.py spawn --task 1 --model sonnet --dry-run   # shows the launch flags, launches nothing
 ```
 
-When you're happy with the command, launch it. Then run `tick` now and again to collect results, and
+When you're happy with the flags, launch it. Then run `tick` now and again to collect results, and
 `verify` once the worker has claimed one:
 
 ```bash
@@ -130,8 +131,10 @@ prompt. Leadership conventions (doc-task gates, weekly memo cadence, self-filed 
 
 ## Agent runtime vs product inference (where a model API does and doesn't appear)
 
-The fleet runs agents **exclusively through Claude Code** (`claude -p --resume`, headless) or
-the Codex CLI (experimental) — your existing CLI auth, session resume, hooks, and permission modes for free.
+The fleet runs agents **through Claude Code** (`claude -p --resume`, headless), using
+your existing CLI sign-in, sessions, hooks and permission modes; usage counts against your plan or key.
+The Codex launcher is experimental: it ignores `--model` and `--permission-mode`, and its sessions and
+usage aren't recorded.
 **No direct model API calls, no boto3, no provider credentials anywhere in this repo or its
 tests** (grep-verifiable). The Bedrock mentions in `profiles/*.md` are knowledge FOR agents
 who write code against a *product* pipeline that happens to call a model API — that's product
@@ -145,7 +148,8 @@ fleet.py resolves real ids at launch, so a new model = one registry line + a
 model, recent switches) and `fleet report` (spend by model per window). Switch with
 `fleet set --slug X --model opus` or mid-conversation via `fleet run --agent X --model opus
 --input …` (persists on the agent row, logged as a `model-switch` event). Run rows record
-the requested alias, not the resolved id, so totals for an alias can span model versions. Escalation policy: `conductor/PLAYBOOK.md` §"Model strategy".
+the alias, not the resolved id, so totals can span model versions. Pass `--model` on every `spawn`: without
+it the CLI's own default runs, even if the agent has a stored alias. Escalation policy: `conductor/PLAYBOOK.md` §"Model strategy".
 
 ## Kestral (leadership mirror)
 
@@ -158,9 +162,9 @@ workers never touch it and its downtime never blocks anything (PLAYBOOK §5b).
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v   # 71 unit/integration tests (fake launcher, tmp DBs)
-python3 tests/e2e.py                       # full golden-path e2e, simulated worker (free, CI-safe)
-python3 tests/e2e.py --live                # same path with a REAL headless claude worker (uses your account)
+env -u FLEET_PG_TEST python3 -m unittest discover -s tests -v   # 71 unit/integration tests (fake launcher, tmp DBs)
+env -u FLEET_PG_TEST python3 tests/e2e.py                       # full golden-path e2e, simulated worker (free, CI-safe)
+env -u FLEET_PG_TEST python3 tests/e2e.py --live                # same path with a REAL claude worker, permission prompts bypassed (uses your account)
 ```
 
 The e2e drives the whole loop in a throwaway sandbox: task → spawn (worktree + hooks) →

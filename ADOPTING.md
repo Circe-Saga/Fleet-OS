@@ -15,7 +15,7 @@ headless sessions**, so your existing CLI auth (subscription or key) is the only
    gitignored. Copy `templates/worker-settings.json` to `.claude/settings.json` and replace
    every `FLEET_HOME` with the absolute path to your Fleet-OS checkout. (`spawn` already does
    this substitution for worker worktrees; this step is only for the session *you* drive.)
-3. **Smoke it**: `python3 -m unittest discover -s tests` (fake launcher, tmp DBs — free), then
+3. **Smoke it** (with `FLEET_PG_TEST` unset: it makes the tests wipe that Postgres database): `python3 -m unittest discover -s tests` (fake launcher, tmp DBs — free), then
    `python3 tests/e2e.py` (full golden path, simulated worker), then `python3 tests/e2e.py
    --live` for one real headless worker if you want proof on your auth.
 4. **File a task and run it**:
